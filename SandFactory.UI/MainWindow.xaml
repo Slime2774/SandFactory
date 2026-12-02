@@ -3,14 +3,17 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:SandFactory.UI"
         Title="SandFactory 2D — Лабораторная №3 (BackgroundWorker)"
-        Height="780" Width="1380" MinHeight="680" MinWidth="1180"
+        Height="780" Width="1420" MinHeight="680" MinWidth="1200"
         Background="#0F131A" Foreground="#E2E8F0"
         WindowStartupLocation="CenterScreen">
 
     <Window.Resources>
+        <!-- Конвертер процентов (0..100) в пропорцию сетки GridLength (*) для уровня песка в бункере -->
         <local:PercentToGridLengthConverter x:Key="PercentToGridLengthConverter"/>
+        <!-- Стандартный конвертер bool -> Visibility (Visible / Collapsed) -->
         <BooleanToVisibilityConverter x:Key="BoolToVis"/>
 
+        <!-- Базовый стиль карточки-панели -->
         <Style x:Key="PanelCard" TargetType="Border">
             <Setter Property="Background" Value="#181E29"/>
             <Setter Property="BorderBrush" Value="#2A3344"/>
@@ -19,6 +22,7 @@
             <Setter Property="Padding" Value="14"/>
         </Style>
 
+        <!-- Стиль бейджа сводной статистики в верхней шапке -->
         <Style x:Key="StatBadge" TargetType="Border">
             <Setter Property="Background" Value="#0F131A"/>
             <Setter Property="BorderBrush" Value="#2A3344"/>
@@ -28,12 +32,13 @@
             <Setter Property="Margin" Value="0,0,8,0"/>
         </Style>
 
+        <!-- Стиль кнопок управления -->
         <Style x:Key="ActionButton" TargetType="Button">
             <Setter Property="Background" Value="#263042"/>
             <Setter Property="Foreground" Value="#F8FAFC"/>
             <Setter Property="BorderBrush" Value="#3B4861"/>
             <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="Padding" Value="14,8"/>
+            <Setter Property="Padding" Value="12,7"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="Template">
@@ -58,14 +63,15 @@
             </Setter>
         </Style>
 
-        <!-- Стиль кнопки-переключателя Авто-баланса -->
-        <Style x:Key="AutoBalanceToggle" TargetType="ToggleButton">
+        <!-- Стиль кнопок-переключателей автоматики -->
+        <Style x:Key="AutoToggle" TargetType="ToggleButton">
             <Setter Property="Background" Value="#1E293B"/>
             <Setter Property="Foreground" Value="#94A3B8"/>
             <Setter Property="BorderBrush" Value="#3B4861"/>
             <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="Padding" Value="12,8"/>
+            <Setter Property="Padding" Value="10,7"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="FontSize" Value="12"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="Template">
                 <Setter.Value>
@@ -96,7 +102,7 @@
             <RowDefinition Height="130"/>
         </Grid.RowDefinitions>
 
-        <!-- ==================== 1. ВЕРХНЯЯ ПАНЕЛЬ УПРАВЛЕНИЯ + АВТО-БАЛАНС + КПД ==================== -->
+        <!-- ==================== 1. ВЕРХНЯЯ ПАНЕЛЬ УПРАВЛЕНИЯ + АВТОМАТИКА + СТАТИСТИКА ==================== -->
         <Border Grid.Row="0" Style="{StaticResource PanelCard}" Margin="0,0,0,12">
             <Grid>
                 <Grid.ColumnDefinitions>
@@ -105,21 +111,29 @@
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
 
-                <!-- Кнопки старта/остановки, авто-баланс и статус -->
+                <!-- Кнопки запуска/остановки, тумблеры автоматики и строка состояния -->
                 <StackPanel Grid.Column="0" Orientation="Horizontal">
                     <Button Content="▶ СТАРТ" Command="{Binding StartCommand}"
-                            Style="{StaticResource ActionButton}" Background="#15803D" BorderBrush="#22C55E" Margin="0,0,8,0"/>
+                            Style="{StaticResource ActionButton}" Background="#15803D" BorderBrush="#22C55E" Margin="0,0,6,0"/>
                     <Button Content="⏹ СТОП" Command="{Binding StopCommand}"
                             Style="{StaticResource ActionButton}" Background="#B91C1C" BorderBrush="#EF4444" Margin="0,0,8,0"/>
+
+                    <!-- Автоматика 1: циклический режим накопителя (95% -> старт включённых линий, 15% -> стоп) -->
+                    <ToggleButton Content="⚡ Авто-старт 95%" IsChecked="{Binding IsAutoStartTransportersEnabled}"
+                                  Style="{StaticResource AutoToggle}" Margin="0,0,6,0"
+                                  ToolTip="Цикл накопителя: ждёт 95% заполнения бункера, запускает включённые линии, разгружает до 15% и снова ставит в ожидание"/>
+
+                    <!-- Автоматика 2: П-регулятор мощности главного конвейера -->
                     <ToggleButton Content="🤖 Авто-баланс" IsChecked="{Binding IsAutoBalanceEnabled}"
-                                  Style="{StaticResource AutoBalanceToggle}" Margin="0,0,10,0"
+                                  Style="{StaticResource AutoToggle}" Margin="0,0,8,0"
                                   ToolTip="Автоматически регулирует мощность главного конвейера для удержания бункера на уровне ~60%"/>
+
                     <Border Background="#0F131A" CornerRadius="6" Padding="10,6" VerticalAlignment="Center">
                         <TextBlock Text="{Binding StatusText}" Foreground="#94A3B8" FontFamily="Consolas" FontSize="12"/>
                     </Border>
                 </StackPanel>
 
-                <!-- Сводная статистика завода по центру -->
+                <!-- Сводные счетчики производительности завода по центру -->
                 <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
                     <Border Style="{StaticResource StatBadge}">
                         <StackPanel>
@@ -146,10 +160,10 @@
                     </Border>
                 </StackPanel>
 
-                <!-- Управление линиями -->
+                <!-- Кнопки добавления/удаления потоков транспортеров -->
                 <StackPanel Grid.Column="2" Orientation="Horizontal">
-                    <Button Content="➕ Добавить транспортер" Command="{Binding AddTransporterCommand}"
-                            Style="{StaticResource ActionButton}" Background="#1D4ED8" BorderBrush="#3B82F6" Margin="0,0,8,0"/>
+                    <Button Content="➕ Добавить линию" Command="{Binding AddTransporterCommand}"
+                            Style="{StaticResource ActionButton}" Background="#1D4ED8" BorderBrush="#3B82F6" Margin="0,0,6,0"/>
                     <Button Content="➖ Убрать" Command="{Binding RemoveTransporterCommand}"
                             Style="{StaticResource ActionButton}"/>
                 </StackPanel>
@@ -164,18 +178,20 @@
                     <RowDefinition Height="*"/>
                 </Grid.RowDefinitions>
 
+                <!-- Заголовок технологической цепочки -->
                 <DockPanel Grid.Row="0" Margin="0,0,0,10">
-                    <TextBlock FontWeight="Bold" FontSize="12">
+                    <TextBlock FontWeight="Bold" FontSize="12" VerticalAlignment="Center">
                         <Run Text="1. КАРЬЕР (ГОРКА ПЕСКА) → ЭКСКАВАТОР → КОНВЕЙЕР" Foreground="#38BDF8"/>
                         <Run Text="   ➔   " Foreground="#64748B"/>
                         <Run Text="2. БУНКЕР С ВОРОНКОЙ" Foreground="#FBBF24"/>
                         <Run Text="   ➔   " Foreground="#64748B"/>
                         <Run Text="3. ТРАНСПОРТЕРЫ (BackgroundWorker) И ГРУЗОВИКИ" Foreground="#4ADE80"/>
                     </TextBlock>
-                    <TextBlock DockPanel.Dock="Right" Text="{Binding Transporters.Count, StringFormat=Активных линий: {0}}"
-                               Foreground="#94A3B8" FontSize="12"/>
+                    <TextBlock DockPanel.Dock="Right" Text="{Binding Transporters.Count, StringFormat=Всего линий: {0}}"
+                               Foreground="#94A3B8" FontSize="12" VerticalAlignment="Center"/>
                 </DockPanel>
 
+                <!-- Трехзонная схема завода -->
                 <Grid Grid.Row="1">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="420"/>
@@ -183,10 +199,11 @@
                         <ColumnDefinition Width="*"/>
                     </Grid.ColumnDefinitions>
 
-                    <!-- ==================== ЗОНА 1: ВЫБОР СЫРЬЯ + ГОРКА ПЕСКА + ЭКСКАВАТОР (ВИБРАЦИЯ + ПЫЛЬ) + КОНВЕЙЕР ==================== -->
+                    <!-- ==================== ЗОНА 1: ВЫБОР ПОРОДЫ + ГОРКА ПЕСКА + ЭКСКАВАТОР + ГЛАВНЫЙ КОНВЕЙЕР ==================== -->
                     <Border Grid.Column="0" Background="#0B111E" BorderBrush="#2A3344" BorderThickness="1,1,0,1"
                             CornerRadius="8,0,0,8" ClipToBounds="True">
                         <Grid>
+                            <!-- Селектор породы песка -->
                             <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="10" Panel.ZIndex="10"
                                     Background="#E6181E29" BorderBrush="#334155" BorderThickness="1" CornerRadius="8" Padding="10,7">
                                 <StackPanel>
@@ -196,19 +213,28 @@
                                 </StackPanel>
                             </Border>
 
+                            <!-- Плашка уведомления об остановке главного конвейера при полном бункере -->
+                            <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="10" Panel.ZIndex="10"
+                                    Background="#7F1D1D" BorderBrush="#EF4444" BorderThickness="1" CornerRadius="6" Padding="8,5"
+                                    Visibility="{Binding IsContainerFull, Converter={StaticResource BoolToVis}}">
+                                <TextBlock Text="⛔ БУНКЕР ПОЛОН — ПАУЗА" FontSize="10" FontWeight="Bold" Foreground="#FECACA"/>
+                            </Border>
+
                             <Viewbox Stretch="Uniform" VerticalAlignment="Bottom">
                                 <Canvas Width="420" Height="370">
+                                    <!-- Море -->
                                     <Path Data="M 0,262 Q 20,256 40,262 T 76,262 L 76,370 L 0,370 Z" Fill="#0284C7"/>
                                     <TextBlock Text="МОРЕ" Canvas.Left="12" Canvas.Top="305" Foreground="#BAE6FD" FontWeight="Bold" FontSize="11"/>
 
+                                    <!-- Берег -->
                                     <Path Data="M 62,370 L 76,262 L 420,262 L 420,370 Z" Fill="#1E293B"/>
                                     <Path Data="M 68,370 L 82,268 L 420,268 L 420,370 Z" Fill="{Binding SelectedSandType.PrimaryBrush}" Opacity="0.45"/>
 
-                                    <!-- Большая горка песка -->
+                                    <!-- Горка песка -->
                                     <Path Data="M 145,264 Q 200,148 258,264 Z" Fill="{Binding SelectedSandType.PrimaryBrush}"/>
                                     <Path Data="M 162,264 Q 202,172 244,264 Z" Fill="{Binding SelectedSandType.SecondaryBrush}"/>
 
-                                    <!-- ПЫЛЕВЫЕ ЧАСТИЦЫ В ТОЧКЕ КОПАНИЯ ЭКСКАВАТОРА -->
+                                    <!-- Пыль от работы ковша экскаватора -->
                                     <Canvas Visibility="{Binding IsMainConveyorMoving, Converter={StaticResource BoolToVis}}">
                                         <Ellipse x:Name="DigDust1" Canvas.Left="195" Canvas.Top="218" Width="6" Height="6"
                                                  Fill="{Binding SelectedSandType.SecondaryBrush}" Opacity="0.7">
@@ -238,22 +264,9 @@
                                                 </EventTrigger>
                                             </Ellipse.Triggers>
                                         </Ellipse>
-                                        <Ellipse x:Name="DigDust3" Canvas.Left="200" Canvas.Top="220" Width="5" Height="5"
-                                                 Fill="{Binding SelectedSandType.SecondaryBrush}" Opacity="0.7">
-                                            <Ellipse.Triggers>
-                                                <EventTrigger RoutedEvent="Loaded">
-                                                    <BeginStoryboard>
-                                                        <Storyboard RepeatBehavior="Forever">
-                                                            <DoubleAnimation Storyboard.TargetName="DigDust3" Storyboard.TargetProperty="(Canvas.Top)" From="226" To="178" BeginTime="0:0:0.6" Duration="0:0:0.85"/>
-                                                            <DoubleAnimation Storyboard.TargetName="DigDust3" Storyboard.TargetProperty="Opacity" From="0.9" To="0" BeginTime="0:0:0.6" Duration="0:0:0.85"/>
-                                                        </Storyboard>
-                                                    </BeginStoryboard>
-                                                </EventTrigger>
-                                            </Ellipse.Triggers>
-                                        </Ellipse>
                                     </Canvas>
 
-                                    <!-- ЭКСКАВАТОР С ВИБРАЦИЕЙ ДВИГАТЕЛЯ ПРИ РАБОТЕ -->
+                                    <!-- Экскаватор -->
                                     <Canvas>
                                         <Canvas.RenderTransform>
                                             <TranslateTransform Y="0"/>
@@ -286,21 +299,30 @@
                                         <Rectangle Canvas.Left="90" Canvas.Top="212" Width="46" Height="30" RadiusX="4" RadiusY="4" Fill="#EAB308"/>
                                         <Rectangle Canvas.Left="114" Canvas.Top="217" Width="18" Height="15" RadiusX="2" RadiusY="2" Fill="#38BDF8"/>
 
+                                        <!-- Стрела экскаватора -->
                                         <Canvas Canvas.Left="134" Canvas.Top="224">
                                             <Canvas.RenderTransform>
-                                                <RotateTransform x:Name="ExcavatorArmRotate" Angle="0"/>
+                                                <RotateTransform Angle="0"/>
                                             </Canvas.RenderTransform>
-                                            <Canvas.Triggers>
-                                                <EventTrigger RoutedEvent="Loaded">
-                                                    <BeginStoryboard>
-                                                        <Storyboard RepeatBehavior="Forever" AutoReverse="True">
-                                                            <DoubleAnimation Storyboard.TargetName="ExcavatorArmRotate"
-                                                                             Storyboard.TargetProperty="Angle"
-                                                                             From="-12" To="8" Duration="0:0:1.0"/>
-                                                        </Storyboard>
-                                                    </BeginStoryboard>
-                                                </EventTrigger>
-                                            </Canvas.Triggers>
+                                            <Canvas.Style>
+                                                <Style TargetType="Canvas">
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsMainConveyorMoving}" Value="True">
+                                                            <DataTrigger.EnterActions>
+                                                                <BeginStoryboard x:Name="ArmSwing">
+                                                                    <Storyboard RepeatBehavior="Forever" AutoReverse="True">
+                                                                        <DoubleAnimation Storyboard.TargetProperty="(Canvas.RenderTransform).(RotateTransform.Angle)"
+                                                                                         From="-12" To="8" Duration="0:0:1.0"/>
+                                                                    </Storyboard>
+                                                                </BeginStoryboard>
+                                                            </DataTrigger.EnterActions>
+                                                            <DataTrigger.ExitActions>
+                                                                <StopStoryboard BeginStoryboardName="ArmSwing"/>
+                                                            </DataTrigger.ExitActions>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Canvas.Style>
                                             <Line X1="0" Y1="0" X2="48" Y2="-38" Stroke="#CA8A04" StrokeThickness="7" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
                                             <Line X1="48" Y1="-38" X2="68" Y2="8" Stroke="#CA8A04" StrokeThickness="6" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
                                             <Path Data="M 56,6 L 78,6 L 80,20 L 60,22 Z" Fill="#475569"/>
@@ -314,7 +336,7 @@
                                     <Line X1="335" Y1="180" X2="335" Y2="262" Stroke="#64748B" StrokeThickness="4"/>
                                     <Line X1="402" Y1="150" X2="402" Y2="262" Stroke="#64748B" StrokeThickness="4"/>
 
-                                    <!-- Главный конвейер с вибрацией -->
+                                    <!-- Главный конвейер -->
                                     <Canvas Canvas.Left="240" Canvas.Top="194">
                                         <Canvas.RenderTransform>
                                             <TransformGroup>
@@ -346,6 +368,7 @@
                                         <Ellipse Canvas.Left="6" Canvas.Top="7" Width="16" Height="16" Fill="#94A3B8"/>
                                         <Ellipse Canvas.Left="174" Canvas.Top="7" Width="16" Height="16" Fill="#94A3B8"/>
 
+                                        <!-- Встроенный регулятор мощности главного конвейера (0 - 100%) -->
                                         <Border Canvas.Left="26" Canvas.Top="4" Width="144" Height="24"
                                                 Background="#0F172A" BorderBrush="#475569" BorderThickness="1" CornerRadius="6" Padding="4,0">
                                             <Grid>
@@ -361,19 +384,32 @@
                                             </Grid>
                                         </Border>
 
-                                        <Line X1="12" Y1="1" X2="184" Y2="1" Stroke="{Binding SelectedSandType.SecondaryBrush}" StrokeThickness="2.5" StrokeDashArray="4 3">
-                                            <Line.Triggers>
-                                                <EventTrigger RoutedEvent="Loaded">
-                                                    <BeginStoryboard>
-                                                        <Storyboard RepeatBehavior="Forever">
-                                                            <DoubleAnimation Storyboard.TargetProperty="StrokeDashOffset"
-                                                                             From="14" To="0" Duration="0:0:0.6"/>
-                                                        </Storyboard>
-                                                    </BeginStoryboard>
-                                                </EventTrigger>
-                                            </Line.Triggers>
+                                        <!-- Полотно ленты -->
+                                        <Line X1="12" Y1="1" X2="184" Y2="1" StrokeThickness="2.5" StrokeDashArray="4 3">
+                                            <Line.Style>
+                                                <Style TargetType="Line">
+                                                    <Setter Property="Stroke" Value="#475569"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsMainConveyorMoving}" Value="True">
+                                                            <Setter Property="Stroke" Value="{Binding SelectedSandType.SecondaryBrush}"/>
+                                                            <DataTrigger.EnterActions>
+                                                                <BeginStoryboard x:Name="MainBeltRoll">
+                                                                    <Storyboard RepeatBehavior="Forever">
+                                                                        <DoubleAnimation Storyboard.TargetProperty="StrokeDashOffset"
+                                                                                         From="14" To="0" Duration="0:0:0.6"/>
+                                                                    </Storyboard>
+                                                                </BeginStoryboard>
+                                                            </DataTrigger.EnterActions>
+                                                            <DataTrigger.ExitActions>
+                                                                <StopStoryboard BeginStoryboardName="MainBeltRoll"/>
+                                                            </DataTrigger.ExitActions>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Line.Style>
                                         </Line>
 
+                                        <!-- Кучки песка на главном конвейере -->
                                         <Canvas Visibility="{Binding IsMainConveyorMoving, Converter={StaticResource BoolToVis}}">
                                             <Path x:Name="MainSand1" Data="M 0,0 Q 10,-11 20,0 Z" Fill="{Binding SelectedSandType.SecondaryBrush}" Canvas.Top="0">
                                                 <Path.Triggers>
@@ -429,12 +465,14 @@
                                 <ColumnDefinition Width="18"/>
                             </Grid.ColumnDefinitions>
 
+                            <!-- Силос бункера + воронка со шнеком -->
                             <Grid Grid.Column="0">
                                 <Grid.RowDefinitions>
                                     <RowDefinition Height="*"/>
                                     <RowDefinition Height="110"/>
                                 </Grid.RowDefinitions>
 
+                                <!-- Визуализация уровня песка в бункере -->
                                 <Grid Grid.Row="0" Margin="8,14,12,0">
                                     <Border Background="#0B111E" BorderBrush="#64748B" BorderThickness="3,3,3,0" CornerRadius="8,8,0,0" ClipToBounds="True">
                                         <Grid>
@@ -467,6 +505,7 @@
                                     </StackPanel>
                                 </Grid>
 
+                                <!-- Конусная воронка и выгрузной шнек -->
                                 <Canvas Grid.Row="1" Width="192" Height="110">
                                     <Polygon Points="8,0 180,0 116,50 72,50" Fill="{Binding SelectedSandType.PrimaryBrush}" Stroke="#64748B" StrokeThickness="2.5"/>
                                     <Rectangle Canvas.Left="75" Canvas.Top="50" Width="38" Height="15" Fill="#334155" Stroke="#64748B" StrokeThickness="2"/>
@@ -489,6 +528,7 @@
                                 </Canvas>
                             </Grid>
 
+                            <!-- Сквозная вертикальная шахта подачи песка на линии транспортеров -->
                             <Border Grid.Column="1" Background="#1E293B" BorderBrush="#64748B" BorderThickness="1.5,1,1.5,1"
                                     CornerRadius="4,0,0,4" Margin="0,6,0,6">
                                 <Line X1="7.5" Y1="0" X2="7.5" Y2="1000" Stroke="{Binding SelectedSandType.SecondaryBrush}" StrokeThickness="5" StrokeDashArray="6 4"
@@ -508,15 +548,28 @@
                         </Grid>
                     </Border>
 
-                    <!-- ==================== ЗОНА 3: ТРАНСПОРТЕРЫ (ВИБРАЦИЯ + ПЫЛЬ) -> ГРУЗОВИКИ ==================== -->
+                    <!-- ==================== ЗОНА 3: ТРАНСПОРТЕРЫ -> ГРУЗОВИКИ ==================== -->
                     <Border Grid.Column="2" Background="#0F131A" BorderBrush="#2A3344" BorderThickness="0,1,1,1"
                             CornerRadius="0,8,8,0" Padding="0,6,8,6">
                         <ScrollViewer VerticalScrollBarVisibility="Auto">
                             <ItemsControl ItemsSource="{Binding Transporters}">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
-                                        <Border Background="#151B26" BorderBrush="#2A3344" BorderThickness="0,1,1,1"
-                                                CornerRadius="0,8,8,0" Padding="0,4,10,4" Margin="0,0,0,6">
+                                        <Border CornerRadius="0,8,8,0" Padding="0,4,10,4" Margin="0,0,0,6" BorderThickness="0,1,1,1">
+                                            <!-- Подсветка рамки карточки при ручном выключении линии -->
+                                            <Border.Style>
+                                                <Style TargetType="Border">
+                                                    <Setter Property="Background" Value="#151B26"/>
+                                                    <Setter Property="BorderBrush" Value="#2A3344"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsLineEnabled}" Value="False">
+                                                            <Setter Property="Background" Value="#1C161D"/>
+                                                            <Setter Property="BorderBrush" Value="#7F1D1D"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Border.Style>
+
                                             <Grid>
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="345"/>
@@ -525,9 +578,11 @@
 
                                                 <Border Grid.Column="0" ClipToBounds="True" Height="74">
                                                     <Canvas Width="345" Height="74">
+                                                        <!-- Рукав от распределительной шахты и приемная воронка транспортера -->
                                                         <Polygon Points="0,10 34,10 34,20 0,20" Fill="#334155" Stroke="#64748B" StrokeThickness="1.5"/>
                                                         <Polygon Points="22,8 52,8 46,28 28,28" Fill="#475569" Stroke="#94A3B8" StrokeThickness="1.5"/>
 
+                                                        <!-- Струя песка из шахты в воронку ленты -->
                                                         <Line X1="2" Y1="15" X2="37" Y2="15"
                                                               Stroke="{Binding DataContext.SelectedSandType.SecondaryBrush, RelativeSource={RelativeSource AncestorType=Window}}"
                                                               StrokeThickness="3.5" StrokeDashArray="4 2"
@@ -537,26 +592,57 @@
                                                               StrokeThickness="3.5" StrokeDashArray="3 2"
                                                               Visibility="{Binding IsCarryingSand, Converter={StaticResource BoolToVis}}"/>
 
+                                                        <!-- Заголовок и кнопка индивидуального Вкл / Выкл -->
                                                         <TextBlock Text="{Binding Id, StringFormat=Транспортер #{0}}" Canvas.Left="60" Canvas.Top="6"
                                                                    FontWeight="Bold" FontSize="12" Foreground="#F1F5F9"/>
 
+                                                        <Button Content="{Binding ToggleButtonText}" Command="{Binding ToggleLineCommand}"
+                                                                Canvas.Left="172" Canvas.Top="3" Padding="8,2" FontSize="10" FontWeight="Bold" Cursor="Hand"
+                                                                ToolTip="Включить или выключить конкретный транспортер (выключенный не запускается авто-стартом)">
+                                                            <Button.Style>
+                                                                <Style TargetType="Button">
+                                                                    <Setter Property="Background" Value="#15803D"/>
+                                                                    <Setter Property="Foreground" Value="#F0FDF4"/>
+                                                                    <Setter Property="BorderBrush" Value="#22C55E"/>
+                                                                    <Setter Property="BorderThickness" Value="1"/>
+                                                                    <Setter Property="Template">
+                                                                        <Setter.Value>
+                                                                            <ControlTemplate TargetType="Button">
+                                                                                <Border Background="{TemplateBinding Background}"
+                                                                                        BorderBrush="{TemplateBinding BorderBrush}"
+                                                                                        BorderThickness="{TemplateBinding BorderThickness}"
+                                                                                        CornerRadius="4" Padding="{TemplateBinding Padding}">
+                                                                                    <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                                                </Border>
+                                                                            </ControlTemplate>
+                                                                        </Setter.Value>
+                                                                    </Setter>
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding IsLineEnabled}" Value="False">
+                                                                            <Setter Property="Background" Value="#991B1B"/>
+                                                                            <Setter Property="Foreground" Value="#FEF2F2"/>
+                                                                            <Setter Property="BorderBrush" Value="#EF4444"/>
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </Button.Style>
+                                                        </Button>
+
+                                                        <!-- Опоры конвейера -->
                                                         <Line X1="46" Y1="58" X2="46" Y2="72" Stroke="#475569" StrokeThickness="3"/>
                                                         <Line X1="220" Y1="58" X2="220" Y2="72" Stroke="#475569" StrokeThickness="3"/>
 
-                                                        <!-- Вибрирующий корпус транспортера при подаче песка -->
+                                                        <!-- Корпус транспортера -->
                                                         <Canvas Canvas.Left="26" Canvas.Top="32">
-                                                            <Canvas.RenderTransform>
-                                                                <TranslateTransform Y="0"/>
-                                                            </Canvas.RenderTransform>
                                                             <Canvas.Style>
                                                                 <Style TargetType="Canvas">
                                                                     <Style.Triggers>
-                                                                        <DataTrigger Binding="{Binding IsCarryingSand}" Value="True">
+                                                                        <DataTrigger Binding="{Binding IsBeltMoving}" Value="True">
                                                                             <DataTrigger.EnterActions>
                                                                                 <BeginStoryboard x:Name="BeltVibe">
                                                                                     <Storyboard RepeatBehavior="Forever" AutoReverse="True">
-                                                                                        <DoubleAnimation Storyboard.TargetProperty="(Canvas.RenderTransform).(TranslateTransform.Y)"
-                                                                                                         From="0" To="-0.8" Duration="0:0:0.05"/>
+                                                                                        <DoubleAnimation Storyboard.TargetProperty="(Canvas.Top)"
+                                                                                                         From="32" To="31.2" Duration="0:0:0.05"/>
                                                                                     </Storyboard>
                                                                                 </BeginStoryboard>
                                                                             </DataTrigger.EnterActions>
@@ -574,6 +660,7 @@
                                                             <Ellipse Canvas.Left="6" Canvas.Top="7" Width="14" Height="14" Fill="#94A3B8"/>
                                                             <Ellipse Canvas.Left="192" Canvas.Top="7" Width="14" Height="14" Fill="#94A3B8"/>
 
+                                                            <!-- Встроенный регулятор мощности транспортера (0 - 100%) -->
                                                             <Border Canvas.Left="26" Canvas.Top="3" Width="160" Height="22"
                                                                     Background="#0F172A" BorderBrush="#475569" BorderThickness="1" CornerRadius="5" Padding="4,0">
                                                                 <Grid>
@@ -582,6 +669,7 @@
                                                                         <ColumnDefinition Width="Auto"/>
                                                                     </Grid.ColumnDefinitions>
                                                                     <Slider Grid.Column="0" Minimum="0" Maximum="100" Value="{Binding Power}"
+                                                                            IsEnabled="{Binding IsLineEnabled}"
                                                                             VerticalAlignment="Center" ToolTip="Мощность транспортера (0-100%)"/>
                                                                     <TextBlock Grid.Column="1" Text="{Binding Power, StringFormat={}{0}%}"
                                                                                Foreground="#38BDF8" FontWeight="Bold" FontSize="10"
@@ -589,21 +677,33 @@
                                                                 </Grid>
                                                             </Border>
 
-                                                            <Line X1="10" Y1="1" X2="202" Y2="1" Stroke="#38BDF8" StrokeThickness="2" StrokeDashArray="4 3">
-                                                                <Line.Triggers>
-                                                                    <EventTrigger RoutedEvent="Loaded">
-                                                                        <BeginStoryboard>
-                                                                            <Storyboard RepeatBehavior="Forever">
-                                                                                <DoubleAnimation Storyboard.TargetProperty="StrokeDashOffset"
-                                                                                                 From="14" To="0" Duration="0:0:0.5"/>
-                                                                            </Storyboard>
-                                                                        </BeginStoryboard>
-                                                                    </EventTrigger>
-                                                                </Line.Triggers>
+                                                            <!-- Лента транспортера -->
+                                                            <Line X1="10" Y1="1" X2="202" Y2="1" StrokeThickness="2" StrokeDashArray="4 3">
+                                                                <Line.Style>
+                                                                    <Style TargetType="Line">
+                                                                        <Setter Property="Stroke" Value="#475569"/>
+                                                                        <Style.Triggers>
+                                                                            <DataTrigger Binding="{Binding IsBeltMoving}" Value="True">
+                                                                                <Setter Property="Stroke" Value="#38BDF8"/>
+                                                                                <DataTrigger.EnterActions>
+                                                                                    <BeginStoryboard x:Name="BeltRoll">
+                                                                                        <Storyboard RepeatBehavior="Forever">
+                                                                                            <DoubleAnimation Storyboard.TargetProperty="StrokeDashOffset"
+                                                                                                             From="14" To="0" Duration="0:0:0.5"/>
+                                                                                        </Storyboard>
+                                                                                    </BeginStoryboard>
+                                                                                </DataTrigger.EnterActions>
+                                                                                <DataTrigger.ExitActions>
+                                                                                    <StopStoryboard BeginStoryboardName="BeltRoll"/>
+                                                                                </DataTrigger.ExitActions>
+                                                                            </DataTrigger>
+                                                                        </Style.Triggers>
+                                                                    </Style>
+                                                                </Line.Style>
                                                             </Line>
                                                         </Canvas>
 
-                                                        <!-- Кучки песка на транспортере + струя и пыль над кузовом грузовика -->
+                                                        <!-- Кучки песка на ленте + падение в кузов + пыль -->
                                                         <Canvas Visibility="{Binding IsCarryingSand, Converter={StaticResource BoolToVis}}">
                                                             <Path x:Name="BeltSand1" Data="M 0,0 Q 8,-9 16,0 Z"
                                                                   Fill="{Binding DataContext.SelectedSandType.SecondaryBrush, RelativeSource={RelativeSource AncestorType=Window}}"
@@ -642,7 +742,7 @@
                                                                   Stroke="{Binding DataContext.SelectedSandType.SecondaryBrush, RelativeSource={RelativeSource AncestorType=Window}}"
                                                                   StrokeThickness="3.5" StrokeDashArray="2 2"/>
 
-                                                            <!-- Облачка пыли при падении песка в кузов -->
+                                                            <!-- Пылевые частицы при погрузке кузова -->
                                                             <Ellipse x:Name="TruckDust1" Canvas.Left="256" Canvas.Top="44" Width="5" Height="5"
                                                                      Fill="{Binding DataContext.SelectedSandType.SecondaryBrush, RelativeSource={RelativeSource AncestorType=Window}}">
                                                                 <Ellipse.Triggers>
@@ -673,7 +773,7 @@
                                                             </Ellipse>
                                                         </Canvas>
 
-                                                        <!-- 2D-САМОСВАЛ (ГРУЗОВИК) -->
+                                                        <!-- 2D-Самосвал (анимация отъезда через Canvas.Left) -->
                                                         <Canvas x:Name="TruckCanvas" Canvas.Left="246" Canvas.Top="28">
                                                             <Canvas.Style>
                                                                 <Style TargetType="Canvas">
@@ -716,6 +816,7 @@
                                                     </Canvas>
                                                 </Border>
 
+                                                <!-- Правая информационная колонка: статус, номер грузовика, рейсы и тоннаж -->
                                                 <StackPanel Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Right">
                                                     <TextBlock Text="{Binding Status}" FontSize="11" Foreground="#94A3B8" HorizontalAlignment="Right"/>
                                                     <TextBlock HorizontalAlignment="Right" FontWeight="SemiBold" Foreground="#60A5FA" Margin="0,2,0,0">
