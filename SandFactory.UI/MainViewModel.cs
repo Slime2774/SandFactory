@@ -6,14 +6,18 @@ using System.ComponentModel;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
-using System.Windows.Input;
+using System.Windows;
+using System.Windows.Threading;
+using SandFactory.Shared;
 using SandFactory.UI.Models;
+using SandFactory.UI.Network;
 
 namespace SandFactory.UI;
 
 /// <summary>
-/// Главная ViewModel приложения. Управляет добычей песка на главном конвейере,
-/// коллекцией потоков-транспортеров, авто-балансировкой бункера и циклическим авто-стартом при 95%.
+/// ViewModel сервера (завода). Не содержит команд локального управления —
+/// принимает команды от удалённых клиентов по TCP, транслирует состояние всем клиентам
+/// и отдаёт всю телеметрию в UI через механизм Binding.
 /// </summary>
 public class MainViewModel : INotifyPropertyChanged, IDisposable
 {
@@ -21,10 +25,13 @@ public class MainViewModel : INotifyPropertyChanged, IDisposable
     private readonly Conveyor _conveyor = new();
     private readonly SandContainer _container = new();
     private readonly BackgroundWorker _conveyorWorker;
+    private readonly RemoteControlServer _remoteServer;
+    private readonly Dispatcher? _dispatcher;
     private readonly object _powerLock = new();
     private readonly ManualResetEventSlim _conveyorFinishedEvent = new(true);
 
-    private bool _autoStartTriggeredAtHighLevel;
+    private volatile bool _isRunningFlag;
+    private volatile FactoryStateDto _latestSnapshot = new();
     private bool _disposed;
 
     public ObservableCollection<Transporter> Transporters { get; } = new();
@@ -35,12 +42,13 @@ public class MainViewModel : INotifyPropertyChanged, IDisposable
     public SandType SelectedSandType
     {
         get => _sea.CurrentSand;
-        set
+        private set
         {
             if (value == null || _sea.CurrentSand == value) return;
             _sea.CurrentSand = value;
             OnPropertyChanged();
-            AddLog($"Смена сырья на карьере: теперь добывается «{value.Name}» ({value.GenerationRate:F0} т/такт).");
+            UpdateFactoryStats();
+            AddLog($"Смена сырья: теперь добывается «{value.Name}» ({value.GenerationRate:F0} т/такт).");
         }
     }
 
@@ -48,36 +56,42 @@ public class MainViewModel : INotifyPropertyChanged, IDisposable
     public bool IsAutoBalanceEnabled
     {
         get => _isAutoBalanceEnabled;
-        set
+        private set
         {
             if (_isAutoBalanceEnabled == value) return;
             _isAutoBalanceEnabled = value;
             OnPropertyChanged();
+            OnPropertyChanged(nameof(ConveyorModeText));
             AddLog(value
-                ? "[Автоматика] Включен авто-баланс бункера (удержание уровня ~60%)."
-                : "[Автоматика] Авто-баланс отключен (ручное управление).");
+                ? "[Автоматика] Включен авто-баланс бункера (~60%)."
+                : "[Автоматика] Авто-баланс отключен.");
         }
     }
 
-    // Флаг циклического режима накопителя: ждём 95% -> включаем линии (у которых IsLineEnabled == true) -> разгружаем до 15% -> стопим
     private bool _isAutoStartTransportersEnabled;
     public bool IsAutoStartTransportersEnabled
     {
         get => _isAutoStartTransportersEnabled;
-        set
+        private set
         {
             if (_isAutoStartTransportersEnabled == value) return;
             _isAutoStartTransportersEnabled = value;
-            _autoStartTriggeredAtHighLevel = false;
+            _container.IsAutoCycleEnabled = value;
             OnPropertyChanged();
+            OnPropertyChanged(nameof(AutoStartModeText));
 
             if (value)
             {
-                AddLog("[Автоматика] Включен цикл накопителя: старт активных линий при ≥ 95%, стоп при ≤ 15%.");
+                AddLog("[Автоматика] Включен цикл накопителя: транспортёры ждут события бункера ≥95%, стоп по событию ≤15%.");
                 if (IsRunning && ContainerFillPercentage < 95.0)
                 {
                     foreach (var t in Transporters)
                         if (t.IsWorkerRunning) t.Stop();
+                }
+                else if (IsRunning && ContainerFillPercentage >= 95.0)
+                {
+                    foreach (var t in Transporters.Where(t => t.IsLineEnabled))
+                        if (!t.IsWorkerRunning) t.Start();
                 }
             }
             else
@@ -96,12 +110,13 @@ public class MainViewModel : INotifyPropertyChanged, IDisposable
     public int ConveyorPower
     {
         get { lock (_powerLock) return _conveyorPower; }
-        set
+        private set
         {
             int clamped = Math.Clamp(value, 0, _conveyor.MaxPower);
             lock (_powerLock) { _conveyorPower = clamped; }
             OnPropertyChanged();
             OnPropertyChanged(nameof(IsMainConveyorMoving));
+            UpdateFactoryStats();
         }
     }
 
@@ -117,6 +132,7 @@ public class MainViewModel : INotifyPropertyChanged, IDisposable
             _isContainerFull = value;
             OnPropertyChanged();
             OnPropertyChanged(nameof(IsMainConveyorMoving));
+            UpdateFactoryStats();
         }
     }
 
@@ -126,73 +142,138 @@ public class MainViewModel : INotifyPropertyChanged, IDisposable
     public double ContainerVolume
     {
         get => _containerVolume;
-        set { _containerVolume = value; OnPropertyChanged(); }
+        private set { _containerVolume = value; OnPropertyChanged(); OnPropertyChanged(nameof(BunkerStatusText)); }
     }
 
     private double _containerFillPercentage;
     public double ContainerFillPercentage
     {
         get => _containerFillPercentage;
-        set { _containerFillPercentage = value; OnPropertyChanged(); }
+        private set { _containerFillPercentage = value; OnPropertyChanged(); OnPropertyChanged(nameof(BunkerStatusText)); }
     }
 
-    public double ContainerMax { get; private set; }
+    public double ContainerMax { get; }
+
+    private double _totalProducedTons;
+    public double TotalProducedTons
+    {
+        get => _totalProducedTons;
+        private set { _totalProducedTons = value; OnPropertyChanged(); }
+    }
 
     private int _totalTrips;
     public int TotalTrips
     {
         get => _totalTrips;
-        set { _totalTrips = value; OnPropertyChanged(); }
+        private set { _totalTrips = value; OnPropertyChanged(); }
     }
 
     private double _totalShippedTons;
     public double TotalShippedTons
     {
         get => _totalShippedTons;
-        set { _totalShippedTons = value; OnPropertyChanged(); }
+        private set { _totalShippedTons = value; OnPropertyChanged(); }
+    }
+
+    private double _totalInflowPerSec;
+    public double TotalInflowPerSec
+    {
+        get => _totalInflowPerSec;
+        private set { _totalInflowPerSec = value; OnPropertyChanged(); }
     }
 
     private double _totalOutflowPerSec;
     public double TotalOutflowPerSec
     {
         get => _totalOutflowPerSec;
-        set { _totalOutflowPerSec = value; OnPropertyChanged(); }
+        private set { _totalOutflowPerSec = value; OnPropertyChanged(); }
+    }
+
+    public double FlowBalancePerSec => TotalInflowPerSec - TotalOutflowPerSec;
+
+    public int EnabledLinesCount => Transporters.Count(t => t.IsLineEnabled);
+    public int ActiveWorkersCount => Transporters.Count(t => t.IsWorkerRunning);
+    public int TrucksLeavingCount => Transporters.Count(t => t.IsTruckLeaving);
+
+    public string ConveyorModeText => IsAutoBalanceEnabled ? "Авто-баланс (~60%)" : "Ручной (с клиента)";
+    public string AutoStartModeText => IsAutoStartTransportersEnabled ? "Авто-цикл (95% / 15%)" : "Постоянный";
+
+    public string FactoryStateText
+    {
+        get
+        {
+            if (!IsRunning) return "ОСТАНОВЛЕН";
+            if (IsContainerFull) return "ПАУЗА (БУНКЕР ПОЛОН)";
+            return "РАБОТАЕТ";
+        }
+    }
+
+    public string BunkerStatusText
+    {
+        get
+        {
+            if (IsContainerFull) return "Полон (100%, ждём ≤ 80%)";
+            if (ContainerFillPercentage >= 95.0) return "Верхний порог (≥ 95%)";
+            if (ContainerVolume <= 0.001) return "Пуст (0%)";
+            if (ContainerFillPercentage <= 15.0) return "Нижний порог (≤ 15%)";
+            return "В норме";
+        }
     }
 
     private bool _isRunning;
     public bool IsRunning
     {
         get => _isRunning;
-        set
+        private set
         {
             _isRunning = value;
+            _isRunningFlag = value;
             OnPropertyChanged();
             OnPropertyChanged(nameof(IsMainConveyorMoving));
+            OnPropertyChanged(nameof(FactoryStateText));
             UpdateFactoryStats();
-            CommandManager.InvalidateRequerySuggested();
         }
     }
 
-    private string _statusText = "Система готова к запуску";
+    private string _statusText = "Ожидание команд от клиента";
     public string StatusText
     {
         get => _statusText;
-        set { _statusText = value; OnPropertyChanged(); }
+        private set { _statusText = value; OnPropertyChanged(); }
     }
 
-    public ICommand StartCommand { get; }
-    public ICommand StopCommand { get; }
-    public ICommand AddTransporterCommand { get; }
-    public ICommand RemoveTransporterCommand { get; }
+    private int _connectedClientsCount;
+    public int ConnectedClientsCount
+    {
+        get => _connectedClientsCount;
+        private set { _connectedClientsCount = value; OnPropertyChanged(); }
+    }
+
+    private string _lastRemoteActionText = "Команд ещё не было";
+    public string LastRemoteActionText
+    {
+        get => _lastRemoteActionText;
+        private set { _lastRemoteActionText = value; OnPropertyChanged(); }
+    }
+
+    public string ServerEndpoint => _remoteServer.EndpointText;
 
     public MainViewModel()
     {
+        _dispatcher = Application.Current?.Dispatcher;
         ContainerMax = _container.MaxCapacity;
         Transporters.CollectionChanged += Transporters_CollectionChanged;
 
+        // Подписка ViewModel на бункер — только для телеметрии и логов
+        _container.LevelChanged += OnContainerLevelChanged;
+        _container.ContainerFull += OnContainerFullEvent;
+        _container.ContainerBelowFullHysteresis += OnContainerBelowFullEvent;
+        _container.HighLevelReached += OnContainerHighLogEvent;
+        _container.LowLevelReached += OnContainerLowLogEvent;
+
         for (int i = 1; i <= 5; i++)
         {
-            Transporters.Add(new Transporter(i, _container));
+            Transporters.Add(new Transporter(i, _container, () => _isRunningFlag, _dispatcher));
         }
 
         _conveyorWorker = new BackgroundWorker
@@ -204,17 +285,165 @@ public class MainViewModel : INotifyPropertyChanged, IDisposable
         _conveyorWorker.ProgressChanged += ConveyorWorker_ProgressChanged;
         _conveyorWorker.RunWorkerCompleted += ConveyorWorker_RunWorkerCompleted;
 
-        StartCommand = new RelayCommand(StartAll, () => !IsRunning);
-        StopCommand = new RelayCommand(StopAll, () => IsRunning);
-        AddTransporterCommand = new RelayCommand(AddTransporter);
-        RemoveTransporterCommand = new RelayCommand(RemoveTransporter, () => Transporters.Count > 1);
+        _remoteServer = new RemoteControlServer(FactoryDefaults.DefaultPort, () => _latestSnapshot);
+        _remoteServer.CommandReceived += OnRemoteCommandReceived;
+        _remoteServer.ClientsCountChanged += OnClientsCountChanged;
+        _remoteServer.ServerLog += AddLog;
+
+        UpdateFactoryStats();
+        _latestSnapshot = BuildStateSnapshot();
+        _remoteServer.Start();
     }
+
+    private void RunOnUi(Action action)
+    {
+        if (_disposed) return;
+
+        if (_dispatcher == null || _dispatcher.CheckAccess())
+            action();
+        else
+            _dispatcher.BeginInvoke(() => { if (!_disposed) action(); });
+    }
+
+    // ==================== СОБЫТИЯ БУНКЕРА (ТОЛЬКО СТАТИСТИКА И ЛОГИ) ====================
+
+    private void OnContainerLevelChanged(object? sender, ContainerLevelEventArgs e)
+    {
+        if (e.Delta > 0)
+        {
+            RunOnUi(() => TotalProducedTons += e.Delta);
+        }
+    }
+
+    private void OnContainerFullEvent(object? sender, ContainerLevelEventArgs e)
+        => AddLog("[Событие бункера] Достигнуто 100%! Конвейер ждёт разгрузки до 80%.");
+
+    private void OnContainerBelowFullEvent(object? sender, ContainerLevelEventArgs e)
+        => AddLog($"[Событие бункера] Уровень опустился до {e.FillPercentage:F0}% — конвейер возобновляет подачу.");
+
+    private void OnContainerHighLogEvent(object? sender, ContainerLevelEventArgs e)
+        => AddLog($"[Событие бункера] Верхний порог {e.FillPercentage:F0}% (≥95%) — разослано всем подписчикам.");
+
+    private void OnContainerLowLogEvent(object? sender, ContainerLevelEventArgs e)
+        => AddLog($"[Событие бункера] Нижний порог {e.FillPercentage:F0}% (≤15%) — разослано всем подписчикам.");
+
+    // ==================== СЕТЕВОЕ УПРАВЛЕНИЕ ОТ КЛИЕНТОВ ====================
+
+    private void OnClientsCountChanged(int count)
+    {
+        RunOnUi(() =>
+        {
+            ConnectedClientsCount = count;
+            BroadcastState();
+        });
+    }
+
+    private void OnRemoteCommandReceived(RemoteCommandMessage cmd)
+    {
+        RunOnUi(() =>
+        {
+            string who = string.IsNullOrWhiteSpace(cmd.ClientName) ? "Клиент" : cmd.ClientName;
+            switch (cmd.Action)
+            {
+                case "StartAll":
+                    StartAll();
+                    LastRemoteActionText = $"[{who}] Старт завода";
+                    break;
+
+                case "StopAll":
+                    StopAll();
+                    LastRemoteActionText = $"[{who}] Стоп завода";
+                    break;
+
+                case "SetAutoBalance":
+                    if (cmd.BoolValue.HasValue)
+                    {
+                        IsAutoBalanceEnabled = cmd.BoolValue.Value;
+                        LastRemoteActionText = $"[{who}] Авто-баланс: {(cmd.BoolValue.Value ? "Вкл" : "Выкл")}";
+                    }
+                    break;
+
+                case "SetAutoStart":
+                    if (cmd.BoolValue.HasValue)
+                    {
+                        IsAutoStartTransportersEnabled = cmd.BoolValue.Value;
+                        LastRemoteActionText = $"[{who}] Авто-цикл 95%: {(cmd.BoolValue.Value ? "Вкл" : "Выкл")}";
+                    }
+                    break;
+
+                case "SetConveyorPower":
+                    if (cmd.IntValue.HasValue)
+                    {
+                        ConveyorPower = cmd.IntValue.Value;
+                        LastRemoteActionText = $"[{who}] Мощность конвейера: {ConveyorPower}%";
+                    }
+                    break;
+
+                case "SetSandType":
+                    var found = SandTypes.FirstOrDefault(s => s.Name == cmd.StringValue);
+                    if (found != null)
+                    {
+                        SelectedSandType = found;
+                        LastRemoteActionText = $"[{who}] Порода: {found.Name}";
+                    }
+                    break;
+
+                case "AddTransporter":
+                    AddTransporter();
+                    LastRemoteActionText = $"[{who}] Добавлена линия #{Transporters[^1].Id}";
+                    break;
+
+                case "RemoveTransporter":
+                    if (Transporters.Count > 1)
+                    {
+                        int removedId = Transporters[^1].Id;
+                        RemoveTransporter();
+                        LastRemoteActionText = $"[{who}] Удалена линия #{removedId}";
+                    }
+                    break;
+
+                case "SetTransporterEnabled":
+                    if (cmd.TransporterId.HasValue && cmd.BoolValue.HasValue)
+                    {
+                        var t = Transporters.FirstOrDefault(x => x.Id == cmd.TransporterId.Value);
+                        if (t != null)
+                        {
+                            t.IsLineEnabled = cmd.BoolValue.Value;
+                            if (t.IsLineEnabled && IsRunning && (!_container.IsAutoCycleEnabled || _container.IsAtHighLevel))
+                                t.Start();
+                            LastRemoteActionText = $"[{who}] Линия #{t.Id}: {(t.IsLineEnabled ? "Вкл" : "Выкл")}";
+                            AddLog($"[Клиент: {who}] Линия #{t.Id} → {(t.IsLineEnabled ? "Вкл" : "Выкл")}.");
+                        }
+                    }
+                    break;
+
+                case "SetTransporterPower":
+                    if (cmd.TransporterId.HasValue && cmd.IntValue.HasValue)
+                    {
+                        var t = Transporters.FirstOrDefault(x => x.Id == cmd.TransporterId.Value);
+                        if (t != null)
+                        {
+                            t.Power = cmd.IntValue.Value;
+                            LastRemoteActionText = $"[{who}] Линия #{t.Id}: {t.Power}%";
+                        }
+                    }
+                    break;
+            }
+
+            UpdateFactoryStats();
+            BroadcastState();
+        });
+    }
+
+    // ==================== РАБОТА С КОЛЛЕКЦИЕЙ И СТАТИСТИКОЙ ====================
 
     private void ConveyorWorker_RunWorkerCompleted(object? sender, RunWorkerCompletedEventArgs e)
     {
         IsRunning = false;
         IsContainerFull = false;
+        StatusText = "Остановлен";
         UpdateFactoryStats();
+        BroadcastState();
     }
 
     private void Transporters_CollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
@@ -222,12 +451,18 @@ public class MainViewModel : INotifyPropertyChanged, IDisposable
         if (e.NewItems != null)
         {
             foreach (Transporter t in e.NewItems)
+            {
                 t.PropertyChanged += Transporter_PropertyChanged;
+                t.BunkerEventReacted += AddLog;
+            }
         }
         if (e.OldItems != null)
         {
             foreach (Transporter t in e.OldItems)
+            {
                 t.PropertyChanged -= Transporter_PropertyChanged;
+                t.BunkerEventReacted -= AddLog;
+            }
         }
         UpdateFactoryStats();
     }
@@ -235,21 +470,6 @@ public class MainViewModel : INotifyPropertyChanged, IDisposable
     private void Transporter_PropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (_disposed) return;
-
-        if (sender is Transporter t && e.PropertyName == nameof(Transporter.IsLineEnabled))
-        {
-            if (!t.IsLineEnabled)
-            {
-                AddLog($"[Ручное] Линия #{t.Id} переведена в «Выкл» (авто-старт её не запустит).");
-            }
-            else
-            {
-                AddLog($"[Ручное] Линия #{t.Id} переведена в «Вкл».");
-                bool canRunNow = IsRunning && (!IsAutoStartTransportersEnabled || _autoStartTriggeredAtHighLevel || ContainerFillPercentage >= 95.0);
-                if (canRunNow && !t.IsWorkerRunning)
-                    t.Start();
-            }
-        }
 
         if (e.PropertyName is nameof(Transporter.TripsCompleted)
             or nameof(Transporter.TotalSandShipped)
@@ -267,27 +487,40 @@ public class MainViewModel : INotifyPropertyChanged, IDisposable
         TotalTrips = Transporters.Sum(t => t.TripsCompleted);
         TotalShippedTons = Transporters.Sum(t => t.TotalSandShipped);
 
+        TotalInflowPerSec = IsMainConveyorMoving
+            ? _sea.BaseGenerationRate * (ConveyorPower / 100.0) * 5.0 // такт конвейера 200 мс (5 раз/с)
+            : 0.0;
+
         TotalOutflowPerSec = Transporters
             .Where(t => t.IsLineEnabled && t.IsWorkerRunning && !t.IsTruckLeaving)
-            .Sum(t => t.MaxSpeed * (t.Power / 100.0) * 4.0);
+            .Sum(t => t.MaxSpeed * (t.Power / 100.0) * 4.0); // такт транспортёра 250 мс (4 раза/с)
+
+        OnPropertyChanged(nameof(FlowBalancePerSec));
+        OnPropertyChanged(nameof(EnabledLinesCount));
+        OnPropertyChanged(nameof(ActiveWorkersCount));
+        OnPropertyChanged(nameof(TrucksLeavingCount));
+        OnPropertyChanged(nameof(FactoryStateText));
+        OnPropertyChanged(nameof(BunkerStatusText));
+        OnPropertyChanged(nameof(ConveyorModeText));
+        OnPropertyChanged(nameof(AutoStartModeText));
     }
+
+    // ==================== УПРАВЛЕНИЕ ПРОИЗВОДСТВОМ ====================
 
     private void StartAll()
     {
         if (_disposed || _conveyorWorker.IsBusy) return;
 
         IsRunning = true;
-        _autoStartTriggeredAtHighLevel = false;
         _conveyorWorker.RunWorkerAsync();
 
         if (IsAutoStartTransportersEnabled && ContainerFillPercentage < 95.0)
         {
-            StatusText = "Наполнение бункера до 95% (линии в ожидании)";
-            AddLog($"Запуск добычи «{SelectedSandType.Name}»: транспортёры включатся при достижении 95%.");
+            StatusText = "Наполнение бункера до 95% (линии ждут события)";
+            AddLog($"Запуск добычи «{SelectedSandType.Name}»: линии подписаны и ждут события ≥95%.");
         }
         else
         {
-            _autoStartTriggeredAtHighLevel = true;
             StatusText = "Конвейер и транспортеры запущены";
             AddLog($"Запуск завода: добыча сырья «{SelectedSandType.Name}».");
             foreach (var transporter in Transporters.Where(t => t.IsLineEnabled))
@@ -313,15 +546,14 @@ public class MainViewModel : INotifyPropertyChanged, IDisposable
     private void AddTransporter()
     {
         int nextId = Transporters.Count + 1;
-        var newTransporter = new Transporter(nextId, _container);
+        var newTransporter = new Transporter(nextId, _container, () => _isRunningFlag, _dispatcher);
         Transporters.Add(newTransporter);
 
-        bool canRunNow = IsRunning && (!IsAutoStartTransportersEnabled || _autoStartTriggeredAtHighLevel);
+        bool canRunNow = IsRunning && (!IsAutoStartTransportersEnabled || _container.IsAtHighLevel);
         if (canRunNow)
             newTransporter.Start();
 
-        AddLog($"Добавлен Транспортер #{nextId} и грузовик #{nextId} ({newTransporter.TruckCapacity:F0} т).");
-        CommandManager.InvalidateRequerySuggested();
+        AddLog($"Добавлен Транспортер #{nextId} (подписан на бункер, грузовик {newTransporter.TruckCapacity:F0} т).");
     }
 
     private void RemoveTransporter()
@@ -332,8 +564,7 @@ public class MainViewModel : INotifyPropertyChanged, IDisposable
         last.Dispose();
         Transporters.RemoveAt(Transporters.Count - 1);
 
-        AddLog($"Удален Транспортер #{last.Id}.");
-        CommandManager.InvalidateRequerySuggested();
+        AddLog($"Удален Транспортер #{last.Id} (отписан от бункера).");
     }
 
     private int CalculateAutoBalancedPower(double currentVolume)
@@ -372,12 +603,7 @@ public class MainViewModel : INotifyPropertyChanged, IDisposable
                 }
 
                 int power = ConveyorPower;
-
-                // Гистерезис: стопимся на 100%, а возобновляем работу только когда бункер разгрузится до <= 80%
-                bool containerFull = _isContainerFull
-                    ? currentVolBefore > ContainerMax * 0.80
-                    : currentVolBefore >= ContainerMax - 0.001;
-
+                bool containerFull = _container.IsFull;
                 bool shouldLogOverflow = false;
 
                 if (containerFull && power > 0)
@@ -402,12 +628,7 @@ public class MainViewModel : INotifyPropertyChanged, IDisposable
                     }
                 }
 
-                double currentVolAfter = _container.CurrentVolume;
-                bool isFullAfter = containerFull
-                    ? currentVolAfter > ContainerMax * 0.80
-                    : currentVolAfter >= ContainerMax - 0.001;
-
-                worker.ReportProgress(0, (currentVolAfter, power, shouldLogOverflow, autoAdjustedPower, isFullAfter));
+                worker.ReportProgress(0, (_container.CurrentVolume, power, shouldLogOverflow, autoAdjustedPower, _container.IsFull));
                 Thread.Sleep(200);
             }
 
@@ -435,51 +656,78 @@ public class MainViewModel : INotifyPropertyChanged, IDisposable
             ContainerVolume = state.Item1;
             ContainerFillPercentage = ContainerMax > 0 ? (state.Item1 / ContainerMax) * 100.0 : 0;
 
-            // ЦИКЛИЧЕСКАЯ АВТОМАТИКА (95% -> СТАРТ только включённых линий, 15% -> СТОП)
-            if (IsAutoStartTransportersEnabled && IsRunning)
-            {
-                if (ContainerFillPercentage >= 95.0 && !_autoStartTriggeredAtHighLevel)
-                {
-                    _autoStartTriggeredAtHighLevel = true;
-
-                    // Запускаем только те линии, где переключатель стоит в "Вкл" (IsLineEnabled == true)
-                    var enabledLines = Transporters.Where(t => t.IsLineEnabled).ToList();
-                    foreach (var t in enabledLines)
-                    {
-                        if (t.Power == 0) t.Power = 50;
-                        if (!t.IsWorkerRunning) t.Start();
-                    }
-
-                    AddLog($"[Авто-цикл] Бункер полон ({ContainerFillPercentage:F0}%) — запущено {enabledLines.Count} из {Transporters.Count} линий.");
-                }
-                else if (ContainerFillPercentage <= 15.0 && _autoStartTriggeredAtHighLevel)
-                {
-                    _autoStartTriggeredAtHighLevel = false;
-                    foreach (var t in Transporters)
-                    {
-                        if (t.IsWorkerRunning) t.Stop();
-                    }
-                    AddLog($"[Авто-цикл] Бункер разгружен ({ContainerFillPercentage:F0}%) — линии остановлены до нового набора 95%.");
-                }
-            }
-
             string modeTag = IsAutoBalanceEnabled ? " [АВТО]" : "";
-            if (IsContainerFull && state.Item2 > 0)
-                StatusText = $"Конвейер{modeTag}: ПАУЗА (ждём разгрузки до 80%)";
-            else
-                StatusText = $"Конвейер{modeTag}: {state.Item2}% | Бункер: {state.Item1:F1} / {ContainerMax:F0}";
+            StatusText = IsContainerFull && state.Item2 > 0
+                ? $"Конвейер{modeTag}: ПАУЗА (ждём 80%)"
+                : $"Конвейер{modeTag}: {state.Item2}% | Бункер: {state.Item1:F1}/{ContainerMax:F0}";
 
             if (state.Item3)
-            {
-                AddLog("[Пауза] Бункер заполнен на 100%! Главный конвейер остановлен до освобождения места.");
-            }
+                AddLog("[Пауза] Бункер 100% — главный конвейер приостановлен.");
+
+            UpdateFactoryStats();
+            BroadcastState();
         }
+    }
+
+    private FactoryStateDto BuildStateSnapshot()
+    {
+        return new FactoryStateDto
+        {
+            IsRunning = IsRunning,
+            IsContainerFull = IsContainerFull,
+            IsAutoBalanceEnabled = IsAutoBalanceEnabled,
+            IsAutoStartTransportersEnabled = IsAutoStartTransportersEnabled,
+            ConveyorPower = ConveyorPower,
+            MaxPower = MaxPower,
+            SelectedSandTypeName = SelectedSandType.Name,
+            SandGenerationRate = SelectedSandType.GenerationRate,
+            ContainerVolume = ContainerVolume,
+            ContainerMax = ContainerMax,
+            ContainerFillPercentage = ContainerFillPercentage,
+            BunkerStatusText = BunkerStatusText,
+            TotalInflowPerSec = TotalInflowPerSec,
+            TotalOutflowPerSec = TotalOutflowPerSec,
+            FlowBalancePerSec = FlowBalancePerSec,
+            TotalProducedTons = TotalProducedTons,
+            TotalShippedTons = TotalShippedTons,
+            TotalTrips = TotalTrips,
+            ConnectedClientsCount = ConnectedClientsCount,
+            StatusText = StatusText,
+            LastRemoteActionText = LastRemoteActionText,
+            SandTypes = SandTypes.Select(s => new SandTypeDto { Name = s.Name, GenerationRate = s.GenerationRate }).ToList(),
+            Transporters = Transporters.Select(t => new TransporterStateDto
+            {
+                Id = t.Id,
+                IsLineEnabled = t.IsLineEnabled,
+                IsWorkerRunning = t.IsWorkerRunning,
+                Power = t.Power,
+                CurrentLoad = t.CurrentLoad,
+                CurrentTruckSand = t.CurrentTruckSand,
+                TruckCapacity = t.TruckCapacity,
+                TripsCompleted = t.TripsCompleted,
+                TotalSandShipped = t.TotalSandShipped,
+                IsTruckLeaving = t.IsTruckLeaving,
+                Status = t.Status,
+                LastBunkerEvent = t.LastBunkerEvent
+            }).ToList(),
+            RecentLogs = Logs.Take(25).ToList()
+        };
+    }
+
+    private void BroadcastState()
+    {
+        var snapshot = BuildStateSnapshot();
+        _latestSnapshot = snapshot;
+        _remoteServer.BroadcastState(snapshot);
     }
 
     private void AddLog(string message)
     {
-        Logs.Insert(0, $"[{DateTime.Now:HH:mm:ss}] {message}");
-        if (Logs.Count > 50) Logs.RemoveAt(Logs.Count - 1);
+        RunOnUi(() =>
+        {
+            Logs.Insert(0, $"[{DateTime.Now:HH:mm:ss}] {message}");
+            if (Logs.Count > 60) Logs.RemoveAt(Logs.Count - 1);
+        });
     }
 
     public void Dispose()
@@ -487,12 +735,24 @@ public class MainViewModel : INotifyPropertyChanged, IDisposable
         if (_disposed) return;
         _disposed = true;
 
+        _remoteServer.CommandReceived -= OnRemoteCommandReceived;
+        _remoteServer.ClientsCountChanged -= OnClientsCountChanged;
+        _remoteServer.ServerLog -= AddLog;
+        _remoteServer.Dispose();
+
+        _container.LevelChanged -= OnContainerLevelChanged;
+        _container.ContainerFull -= OnContainerFullEvent;
+        _container.ContainerBelowFullHysteresis -= OnContainerBelowFullEvent;
+        _container.HighLevelReached -= OnContainerHighLogEvent;
+        _container.LowLevelReached -= OnContainerLowLogEvent;
+
         StopAll();
         _conveyorFinishedEvent.Wait(TimeSpan.FromMilliseconds(1000));
 
         foreach (var transporter in Transporters)
         {
             transporter.PropertyChanged -= Transporter_PropertyChanged;
+            transporter.BunkerEventReacted -= AddLog;
             transporter.Dispose();
         }
         Transporters.CollectionChanged -= Transporters_CollectionChanged;
@@ -500,10 +760,10 @@ public class MainViewModel : INotifyPropertyChanged, IDisposable
         _conveyorWorker.DoWork -= ConveyorWorker_DoWork;
         _conveyorWorker.ProgressChanged -= ConveyorWorker_ProgressChanged;
         _conveyorWorker.RunWorkerCompleted -= ConveyorWorker_RunWorkerCompleted;
-        _conveyorWorker.Dispose(); //Освобождаем внутренние ресурсы компонента BackgroundWorker
-        _conveyorFinishedEvent.Dispose(); // Освобождаем системные дескриптор 
+        _conveyorWorker.Dispose();
+        _conveyorFinishedEvent.Dispose();
 
-        GC.SuppressFinalize(this); // Объект уже очистил все свои ресурсы, поэтому не ставь его в очередь
+        GC.SuppressFinalize(this);
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;

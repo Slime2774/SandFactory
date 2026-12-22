@@ -1,3 +1,5 @@
 <Solution>
+  <Project Path="SandFactory.Client/SandFactory.Client.csproj" Id="5831869a-d3ed-46e9-a652-26d429258a34" />
+  <Project Path="SandFactory.Shared/SandFactory.Shared.csproj" Id="0d74b2ff-23a7-4507-98c6-2fd55c8249a5" />
   <Project Path="SandFactory.UI/SandFactory.UI.csproj" />
 </Solution>

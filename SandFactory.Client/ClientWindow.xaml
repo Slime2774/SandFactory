@@ -1,0 +1,307 @@
+﻿<Window x:Class="SandFactory.Client.ClientWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Пульт SandFactory"
+        Height="500" Width="480" MinHeight="380" MinWidth="430"
+        Background="#0F131A" Foreground="#E2E8F0"
+        WindowStartupLocation="Manual">
+
+    <Window.Resources>
+        <Style x:Key="PanelCard" TargetType="Border">
+            <Setter Property="Background" Value="#181E29"/>
+            <Setter Property="BorderBrush" Value="#2A3344"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="8"/>
+            <Setter Property="Padding" Value="8"/>
+        </Style>
+
+        <Style x:Key="DarkTextBox" TargetType="TextBox">
+            <Setter Property="Background" Value="#0F131A"/>
+            <Setter Property="Foreground" Value="#F8FAFC"/>
+            <Setter Property="CaretBrush" Value="#F8FAFC"/>
+            <Setter Property="BorderBrush" Value="#3B4861"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="4,2"/>
+            <Setter Property="FontSize" Value="11"/>
+        </Style>
+
+        <Style x:Key="ActionButton" TargetType="Button">
+            <Setter Property="Background" Value="#263042"/>
+            <Setter Property="Foreground" Value="#F8FAFC"/>
+            <Setter Property="BorderBrush" Value="#3B4861"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="8,4"/>
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="border" Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="5" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="border" Property="Opacity" Value="0.88"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="border" Property="Opacity" Value="0.4"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="AutoToggle" TargetType="ToggleButton">
+            <Setter Property="Background" Value="#1E293B"/>
+            <Setter Property="Foreground" Value="#94A3B8"/>
+            <Setter Property="BorderBrush" Value="#3B4861"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="7,4"/>
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Border x:Name="border" Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="5" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="border" Property="Background" Value="#0E7490"/>
+                                <Setter TargetName="border" Property="BorderBrush" Value="#22D3EE"/>
+                                <Setter Property="Foreground" Value="#ECFEFF"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="border" Property="Opacity" Value="0.4"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <Grid Margin="8">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="82"/>
+        </Grid.RowDefinitions>
+
+        <!-- 1. Подключение к серверу -->
+        <Border Grid.Row="0" Style="{StaticResource PanelCard}" Margin="0,0,0,6">
+            <StackPanel>
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="86"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="46"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+
+                    <TextBlock Grid.Column="0" Text="IP:" FontSize="11" Foreground="#94A3B8" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                    <TextBox Grid.Column="1" Text="{Binding Host}" Style="{StaticResource DarkTextBox}" Margin="0,0,8,0"/>
+
+                    <TextBlock Grid.Column="2" Text="Порт:" FontSize="11" Foreground="#94A3B8" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                    <TextBox Grid.Column="3" Text="{Binding Port}" Style="{StaticResource DarkTextBox}" Margin="0,0,8,0"/>
+
+                    <TextBlock Grid.Column="4" Text="Имя:" FontSize="11" Foreground="#94A3B8" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                    <TextBox Grid.Column="5" Text="{Binding ClientName}" Style="{StaticResource DarkTextBox}"/>
+                </Grid>
+
+                <DockPanel Margin="0,6,0,0" LastChildFill="True">
+                    <StackPanel DockPanel.Dock="Left" Orientation="Horizontal">
+                        <Button Content="🔌 Подключиться" Command="{Binding ConnectCommand}" Style="{StaticResource ActionButton}"
+                                Background="#15803D" BorderBrush="#22C55E" Margin="0,0,5,0"/>
+                        <Button Content="✖ Откл." Command="{Binding DisconnectCommand}" Style="{StaticResource ActionButton}" Margin="0,0,8,0"/>
+                    </StackPanel>
+
+                    <TextBlock Text="{Binding ConnectionStatus}" ToolTip="{Binding ConnectionStatus}"
+                               VerticalAlignment="Center" HorizontalAlignment="Right"
+                               FontSize="10.5" Foreground="#38BDF8" FontWeight="SemiBold"
+                               TextTrimming="CharacterEllipsis"/>
+                </DockPanel>
+            </StackPanel>
+        </Border>
+
+        <!-- 2. Общее управление заводом -->
+        <Border Grid.Row="1" Style="{StaticResource PanelCard}" Margin="0,0,0,6" IsEnabled="{Binding IsConnected}">
+            <StackPanel>
+                <DockPanel Margin="0,0,0,6">
+                    <StackPanel Orientation="Horizontal" DockPanel.Dock="Left">
+                        <Button Content="▶ Старт" Command="{Binding StartCommand}" Style="{StaticResource ActionButton}"
+                                Background="#15803D" BorderBrush="#22C55E" Margin="0,0,4,0"/>
+                        <Button Content="⏹ Стоп" Command="{Binding StopCommand}" Style="{StaticResource ActionButton}"
+                                Background="#B91C1C" BorderBrush="#EF4444" Margin="0,0,6,0"/>
+                        <ToggleButton Content="⚡ 95%/15%" IsChecked="{Binding IsAutoStartTransportersEnabled}"
+                                      Style="{StaticResource AutoToggle}" Margin="0,0,4,0"
+                                      ToolTip="Авто-цикл накопителя: старт при ≥95%, стоп при ≤15%"/>
+                        <ToggleButton Content="🤖 Баланс" IsChecked="{Binding IsAutoBalanceEnabled}"
+                                      Style="{StaticResource AutoToggle}"
+                                      ToolTip="Авто-баланс мощности главного конвейера (~60%)"/>
+                    </StackPanel>
+
+                    <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" HorizontalAlignment="Right">
+                        <Button Content="➕ Линия" Command="{Binding AddTransporterCommand}" Style="{StaticResource ActionButton}"
+                                Background="#1D4ED8" BorderBrush="#3B82F6" Margin="0,0,4,0"
+                                ToolTip="Добавить линию транспортёра"/>
+                        <Button Content="➖" Command="{Binding RemoveTransporterCommand}" Style="{StaticResource ActionButton}"
+                                Width="28" ToolTip="Убрать последнюю линию"/>
+                    </StackPanel>
+                </DockPanel>
+
+                <Grid Margin="0,0,0,5">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="155"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+
+                    <StackPanel Grid.Column="0" Margin="0,0,10,0">
+                        <TextBlock Text="Порода:" FontSize="10" Foreground="#94A3B8" Margin="0,0,0,2"/>
+                        <ComboBox ItemsSource="{Binding SandTypes}" DisplayMemberPath="Name"
+                                  SelectedValuePath="Name" SelectedValue="{Binding SelectedSandTypeName, Mode=TwoWay}"
+                                  Foreground="#0F172A" FontSize="11" Padding="4,2"/>
+                    </StackPanel>
+
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                        <DockPanel>
+                            <TextBlock Text="Мощность конвейера:" FontSize="10" Foreground="#94A3B8"/>
+                            <TextBlock Text="{Binding ConveyorPower, StringFormat={}{0}%}" DockPanel.Dock="Right" HorizontalAlignment="Right"
+                                       FontSize="10.5" FontWeight="Bold" Foreground="#FBBF24"/>
+                        </DockPanel>
+                        <Slider Minimum="0" Maximum="100" Value="{Binding ConveyorPower, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Margin="0,2,0,0"/>
+                    </StackPanel>
+                </Grid>
+
+                <Border Background="#0F131A" BorderBrush="#243044" BorderThickness="1" CornerRadius="5" Padding="8,3">
+                    <DockPanel LastChildFill="False">
+                        <TextBlock DockPanel.Dock="Left" Text="{Binding ContainerFillPercentage, StringFormat=Бункер: {0:F0}%}"
+                                   FontSize="10.5" FontWeight="Bold" Foreground="#FBBF24" Margin="0,0,12,0"/>
+                        <TextBlock DockPanel.Dock="Left" Text="{Binding TotalOutflowPerSec, StringFormat=Отгрузка: {0:F1} т/с}"
+                                   FontSize="10.5" Foreground="#38BDF8"/>
+                        <TextBlock DockPanel.Dock="Right" Text="{Binding ConnectedClientsCount, StringFormat=Пультов: {0}}"
+                                   FontSize="10.5" Foreground="#4ADE80" FontWeight="SemiBold"/>
+                    </DockPanel>
+                </Border>
+            </StackPanel>
+        </Border>
+
+        <!-- 3. Линии транспортёров -->
+        <Border Grid.Row="2" Style="{StaticResource PanelCard}" Margin="0,0,0,6" IsEnabled="{Binding IsConnected}">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+                <TextBlock Grid.Row="0" Text="ЛИНИИ ТРАНСПОРТЁРОВ" FontWeight="Bold" Foreground="#94A3B8" FontSize="10.5" Margin="0,0,0,5"/>
+
+                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                    <ItemsControl ItemsSource="{Binding Transporters}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Background="#121824" BorderBrush="#2A3344" BorderThickness="1" CornerRadius="6" Padding="7,5" Margin="0,0,0,4">
+                                    <StackPanel>
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+
+                                            <TextBlock Grid.Column="0" Text="{Binding Id, StringFormat=Линия #{0}}" FontWeight="Bold" FontSize="11.5" VerticalAlignment="Center"/>
+                                            <TextBlock Grid.Column="1" Text="{Binding Status}" FontSize="10" Foreground="#94A3B8"
+                                                       VerticalAlignment="Center" Margin="6,0" TextTrimming="CharacterEllipsis"/>
+
+                                            <Button Grid.Column="2" Content="{Binding ToggleButtonText}" Command="{Binding ToggleCommand}"
+                                                    Width="44" Padding="4,2" FontSize="10" FontWeight="Bold" Cursor="Hand">
+                                                <Button.Style>
+                                                    <Style TargetType="Button">
+                                                        <Setter Property="Background" Value="#15803D"/>
+                                                        <Setter Property="BorderBrush" Value="#22C55E"/>
+                                                        <Setter Property="Foreground" Value="#F0FDF4"/>
+                                                        <Setter Property="Template">
+                                                            <Setter.Value>
+                                                                <ControlTemplate TargetType="Button">
+                                                                    <Border Background="{TemplateBinding Background}"
+                                                                            BorderBrush="{TemplateBinding BorderBrush}"
+                                                                            BorderThickness="1" CornerRadius="4"
+                                                                            Padding="{TemplateBinding Padding}">
+                                                                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                                    </Border>
+                                                                </ControlTemplate>
+                                                            </Setter.Value>
+                                                        </Setter>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsLineEnabled}" Value="False">
+                                                                <Setter Property="Background" Value="#991B1B"/>
+                                                                <Setter Property="BorderBrush" Value="#EF4444"/>
+                                                                <Setter Property="Foreground" Value="#FEF2F2"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Button.Style>
+                                            </Button>
+                                        </Grid>
+
+                                        <Grid Margin="0,3,0,0">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="34"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+
+                                            <Slider Grid.Column="0" Minimum="0" Maximum="100"
+                                                    Value="{Binding Power, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                    IsEnabled="{Binding IsLineEnabled}" VerticalAlignment="Center"/>
+
+                                            <TextBlock Grid.Column="1" Text="{Binding Power, StringFormat={}{0}%}"
+                                                       FontSize="10" FontWeight="Bold" Foreground="#38BDF8"
+                                                       VerticalAlignment="Center" HorizontalAlignment="Right" Margin="2,0,0,0"/>
+
+                                            <TextBlock Grid.Column="2" FontSize="10" Foreground="#CBD5E1"
+                                                       VerticalAlignment="Center" Margin="8,0,0,0">
+                                                <Run Text="{Binding CurrentTruckSand, Mode=OneWay, StringFormat={}{0:F1}}"/>
+                                                <Run Text="/"/>
+                                                <Run Text="{Binding TruckCapacity, Mode=OneWay, StringFormat={}{0:F0} т}"/>
+                                                <Run Text="{Binding TripsCompleted, Mode=OneWay, StringFormat= · Р:{0}}" Foreground="#FACC15"/>
+                                            </TextBlock>
+                                        </Grid>
+
+                                        <TextBlock Text="{Binding LastBunkerEvent, StringFormat=Событие бункера: {0}}"
+                                                   FontSize="9.5" Foreground="#FBBF24" Margin="0,1,0,0"
+                                                   TextTrimming="CharacterEllipsis"/>
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+            </Grid>
+        </Border>
+
+        <!-- 4. Лог с сервера -->
+        <Border Grid.Row="3" Style="{StaticResource PanelCard}">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+                <TextBlock Grid.Row="0" Text="ЛОГ ПРОИЗВОДСТВА" FontWeight="Bold" Foreground="#94A3B8" FontSize="10" Margin="0,0,0,3"/>
+                <ListBox Grid.Row="1" ItemsSource="{Binding RecentLogs}" Background="#0F131A" BorderBrush="#2A3344"
+                         Foreground="#CBD5E1" FontFamily="Consolas" FontSize="10"/>
+            </Grid>
+        </Border>
+    </Grid>
+</Window>

@@ -2,26 +2,32 @@
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Threading;
-using System.Windows.Input;
+using System.Windows;
+using System.Windows.Threading;
 
 namespace SandFactory.UI.Models;
 
 /// <summary>
-/// Модель одной линии отгрузки (ленточный транспортер + самосвал).
-/// Каждый экземпляр работает в собственном фоновом потоке через BackgroundWorker.
+/// Модель одной линии отгрузки. Подписывается на события SandContainer и работает в своём BackgroundWorker.
 /// </summary>
 public class Transporter : INotifyPropertyChanged, IDisposable
 {
-    private readonly SandContainer _container;       // Ссылка на общий потокобезопасный бункер
-    private readonly BackgroundWorker _worker;       // Фоновый поток конкретного транспортера
-    private readonly object _powerLock = new();      // Монитор для безопасного чтения/записи мощности из разных потоков
-    private readonly ManualResetEventSlim _workFinishedEvent = new(true); // Сигнал завершения фонового потока
+    private readonly SandContainer _container;
+    private readonly Func<bool> _isFactoryRunning;
+    private readonly Dispatcher? _dispatcher;
+    private readonly BackgroundWorker _worker;
+    private readonly object _powerLock = new();
+    private readonly ManualResetEventSlim _workFinishedEvent = new(true);
+
+    private volatile bool _isContainerEmpty;
     private bool _disposed;
 
-    public int Id { get; }                           // Порядковый номер линии (1, 2, 3...)
-    public double MaxSpeed { get; set; } = 3.0;      // Максимальный объем песка (тонн), забираемый за 1 такт (250 мс) при 100% мощности
+    public int Id { get; }
+    public double MaxSpeed { get; set; } = 3.0;
 
-    // Состояние линии: true — включена (Вкл), false — выключена пользователем (Выкл, авто-старт её не трогает)
+    /// <summary>Лог-уведомление о реакции транспортёра на событие бункера.</summary>
+    public event Action<string>? BunkerEventReacted;
+
     private bool _isLineEnabled = true;
     public bool IsLineEnabled
     {
@@ -37,7 +43,7 @@ public class Transporter : INotifyPropertyChanged, IDisposable
             if (!_isLineEnabled)
             {
                 Stop();
-                Status = "Выключен вручную";
+                Status = "Выключен клиентом";
             }
             else if (!IsWorkerRunning)
             {
@@ -46,13 +52,8 @@ public class Transporter : INotifyPropertyChanged, IDisposable
         }
     }
 
-    // Текст на кнопке управления конкретной линией
     public string ToggleButtonText => IsLineEnabled ? "Вкл" : "Выкл";
 
-    // Команда переключения Вкл / Выкл для конкретной линии
-    public ICommand ToggleLineCommand { get; }
-
-    // Мощность транспортера (0 - 100%), регулируется ползунком прямо на корпусе ленты
     private int _power = 50;
     public int Power
     {
@@ -66,7 +67,6 @@ public class Transporter : INotifyPropertyChanged, IDisposable
         }
     }
 
-    // Коэффициент реальной загрузки ленты (от 0.0 до 1.0) на текущем такте
     private double _currentLoad;
     public double CurrentLoad
     {
@@ -79,7 +79,6 @@ public class Transporter : INotifyPropertyChanged, IDisposable
         }
     }
 
-    // Флаг активности фонового потока (true после запуска, false после остановки)
     private bool _isWorkerRunning;
     public bool IsWorkerRunning
     {
@@ -92,13 +91,9 @@ public class Transporter : INotifyPropertyChanged, IDisposable
         }
     }
 
-    // Лента крутится ТОЛЬКО если: линия включена (Вкл), поток запущен, мощность > 0, грузовик на месте и есть песок
     public bool IsBeltMoving => IsLineEnabled && IsWorkerRunning && Power > 0 && !IsTruckLeaving && _currentLoad > 0.01;
-
-    // Кучки песка и пыль отображаются, когда лента движется с заметной нагрузкой
     public bool IsCarryingSand => IsBeltMoving && _currentLoad > 0.05;
 
-    // Случайная грузоподъемность текущего самосвала (10 - 30 тонн)
     private double _truckCapacity;
     public double TruckCapacity
     {
@@ -111,7 +106,6 @@ public class Transporter : INotifyPropertyChanged, IDisposable
         }
     }
 
-    // Текущий вес песка в кузове самосвала
     private double _currentTruckSand;
     public double CurrentTruckSand
     {
@@ -124,12 +118,10 @@ public class Transporter : INotifyPropertyChanged, IDisposable
         }
     }
 
-    // Визуальная высота слоя песка в кузове (масштабируется от 0 до 20 пикселей)
     public double TruckFillHeight => TruckCapacity > 0
         ? Math.Clamp((_currentTruckSand / TruckCapacity) * 20.0, 0, 20.0)
         : 0;
 
-    // Флаг отъезда заполненного грузовика
     private bool _isTruckLeaving;
     public bool IsTruckLeaving
     {
@@ -142,7 +134,6 @@ public class Transporter : INotifyPropertyChanged, IDisposable
         }
     }
 
-    // Счетчик завершенных рейсов по этой линии
     private int _tripsCompleted;
     public int TripsCompleted
     {
@@ -150,7 +141,6 @@ public class Transporter : INotifyPropertyChanged, IDisposable
         set { _tripsCompleted = value; OnPropertyChanged(); }
     }
 
-    // Общий тоннаж песка, вывезенного с этой линии за все время
     private double _totalSandShipped;
     public double TotalSandShipped
     {
@@ -158,7 +148,6 @@ public class Transporter : INotifyPropertyChanged, IDisposable
         set { _totalSandShipped = value; OnPropertyChanged(); }
     }
 
-    // Текстовый статус работы линии для отображения в UI
     private string _status = "Ожидание";
     public string Status
     {
@@ -166,14 +155,21 @@ public class Transporter : INotifyPropertyChanged, IDisposable
         set { _status = value; OnPropertyChanged(); }
     }
 
-    public Transporter(int id, SandContainer container)
+    private string _lastBunkerEvent = "Ожидание событий";
+    public string LastBunkerEvent
+    {
+        get => _lastBunkerEvent;
+        private set { _lastBunkerEvent = value; OnPropertyChanged(); }
+    }
+
+    public Transporter(int id, SandContainer container, Func<bool> isFactoryRunning, Dispatcher? dispatcher = null)
     {
         Id = id;
         _container = container;
+        _isFactoryRunning = isFactoryRunning;
+        _dispatcher = dispatcher ?? Application.Current?.Dispatcher;
         _truckCapacity = GenerateRandomCapacity();
-
-        // Команда переключения Вкл / Выкл для конкретной линии
-        ToggleLineCommand = new RelayCommand(() => IsLineEnabled = !IsLineEnabled);
+        _isContainerEmpty = _container.IsEmpty;
 
         _worker = new BackgroundWorker
         {
@@ -184,7 +180,78 @@ public class Transporter : INotifyPropertyChanged, IDisposable
         _worker.DoWork += Worker_DoWork;
         _worker.ProgressChanged += Worker_ProgressChanged;
         _worker.RunWorkerCompleted += Worker_RunWorkerCompleted;
+
+        // Подписка на события бункера
+        _container.HighLevelReached += OnContainerHighLevelReached;
+        _container.LowLevelReached += OnContainerLowLevelReached;
+        _container.ContainerEmpty += OnContainerEmpty;
+        _container.SandAvailable += OnContainerSandAvailable;
     }
+
+    private void RunOnUi(Action action)
+    {
+        if (_disposed) return;
+
+        if (_dispatcher == null || _dispatcher.CheckAccess())
+        {
+            action();
+        }
+        else
+        {
+            _dispatcher.BeginInvoke(() =>
+            {
+                if (!_disposed) action();
+            });
+        }
+    }
+
+    // ==================== ОБРАБОТЧИКИ ПОДПИСКИ НА БУНКЕР ====================
+
+    private void OnContainerHighLevelReached(object? sender, ContainerLevelEventArgs e)
+    {
+        if (_disposed) return;
+
+        // RunWorkerAsync() обязательно вызываем на UI-потоке, чтобы BackgroundWorker поймал правильный SynchronizationContext
+        RunOnUi(() =>
+        {
+            LastBunkerEvent = $"≥95% ({e.FillPercentage:F0}%)";
+            if (_container.IsAutoCycleEnabled && _isFactoryRunning() && IsLineEnabled && !IsWorkerRunning)
+            {
+                if (Power == 0) Power = 50;
+                Start();
+                BunkerEventReacted?.Invoke($"[Подписка] Линия #{Id} получила событие «≥95%» и запустилась.");
+            }
+        });
+    }
+
+    private void OnContainerLowLevelReached(object? sender, ContainerLevelEventArgs e)
+    {
+        if (_disposed) return;
+
+        RunOnUi(() =>
+        {
+            LastBunkerEvent = $"≤15% ({e.FillPercentage:F0}%)";
+            if (_container.IsAutoCycleEnabled && IsWorkerRunning)
+            {
+                Stop();
+                BunkerEventReacted?.Invoke($"[Подписка] Линия #{Id} получила событие «≤15%» и остановилась.");
+            }
+        });
+    }
+
+    private void OnContainerEmpty(object? sender, ContainerLevelEventArgs e)
+    {
+        _isContainerEmpty = true;
+        RunOnUi(() => LastBunkerEvent = "Бункер пуст (0%)");
+    }
+
+    private void OnContainerSandAvailable(object? sender, ContainerLevelEventArgs e)
+    {
+        _isContainerEmpty = false;
+        RunOnUi(() => LastBunkerEvent = "Песок поступил");
+    }
+
+    // =========================================================================
 
     private void UpdateVisualFlags()
     {
@@ -194,9 +261,6 @@ public class Transporter : INotifyPropertyChanged, IDisposable
 
     private static double GenerateRandomCapacity() => Random.Shared.Next(10, 31);
 
-    /// <summary>
-    /// Запускает асинхронный цикл транспортера (если линия в состоянии "Вкл").
-    /// </summary>
     public void Start()
     {
         if (_disposed || !IsLineEnabled) return;
@@ -209,9 +273,6 @@ public class Transporter : INotifyPropertyChanged, IDisposable
         }
     }
 
-    /// <summary>
-    /// Запрашивает мягкую остановку фонового потока.
-    /// </summary>
     public void Stop()
     {
         if (_worker.IsBusy)
@@ -249,7 +310,15 @@ public class Transporter : INotifyPropertyChanged, IDisposable
 
                 if (effectiveSpeed <= 0.001)
                 {
-                    worker.ReportProgress(0, (0.0, 0.0, localTruckSand, false));
+                    worker.ReportProgress(0, (0.0, 0.0, localTruckSand, false, false));
+                    Thread.Sleep(250);
+                    continue;
+                }
+
+                // Реакция на событие бункера ContainerEmpty — не долбим пустой бункер впустую
+                if (_isContainerEmpty)
+                {
+                    worker.ReportProgress(0, (0.0, 0.0, localTruckSand, true, true));
                     Thread.Sleep(250);
                     continue;
                 }
@@ -261,7 +330,7 @@ public class Transporter : INotifyPropertyChanged, IDisposable
                 localTruckSand += taken;
                 double loadRatio = effectiveSpeed > 0 ? taken / effectiveSpeed : 0;
 
-                worker.ReportProgress(0, (loadRatio, taken, localTruckSand, true));
+                worker.ReportProgress(0, (loadRatio, taken, localTruckSand, true, taken <= 0.0001));
                 Thread.Sleep(250);
             }
 
@@ -291,7 +360,7 @@ public class Transporter : INotifyPropertyChanged, IDisposable
             IsTruckLeaving = false;
             Status = $"Новый грузовик ({newCapacity:F0} т)";
         }
-        else if (e.UserState is ValueTuple<double, double, double, bool> state)
+        else if (e.UserState is ValueTuple<double, double, double, bool, bool> state)
         {
             CurrentLoad = state.Item1;
             TotalSandShipped += state.Item2;
@@ -299,8 +368,10 @@ public class Transporter : INotifyPropertyChanged, IDisposable
 
             if (!state.Item4)
                 Status = "Остановлен (0%)";
+            else if (state.Item5)
+                Status = "Пауза (подписка): бункер пуст";
             else
-                Status = state.Item2 > 0 ? "Грузит грузовик" : "Пауза: бак пуст";
+                Status = "Грузит грузовик";
         }
     }
 
@@ -309,13 +380,19 @@ public class Transporter : INotifyPropertyChanged, IDisposable
         IsWorkerRunning = false;
         CurrentLoad = 0;
         IsTruckLeaving = false;
-        Status = IsLineEnabled ? "Остановлен" : "Выключен вручную";
+        Status = IsLineEnabled ? "Остановлен" : "Выключен клиентом";
     }
 
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
+
+        // Обязательно отписываемся от бункера, чтобы не было утечек памяти
+        _container.HighLevelReached -= OnContainerHighLevelReached;
+        _container.LowLevelReached -= OnContainerLowLevelReached;
+        _container.ContainerEmpty -= OnContainerEmpty;
+        _container.SandAvailable -= OnContainerSandAvailable;
 
         Stop();
         _workFinishedEvent.Wait(TimeSpan.FromMilliseconds(1500));
